@@ -1,1 +1,315 @@
 
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>我的3D专辑封面</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #101014;
+  font-family: Arial, sans-serif;
+  color: white;
+  touch-action: none;
+}
+
+#stage {
+  width: 100%;
+  height: 100%;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#loading, #error {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  width: 90%;
+  font-size: 14px;
+}
+
+#error {
+  color: #ff7777;
+  display: none;
+}
+
+#controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 35px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+}
+
+button {
+  border: 1px solid #777;
+  background: rgba(20,20,25,0.8);
+  color: white;
+  border-radius: 20px;
+  padding: 11px 15px;
+  font-size: 13px;
+}
+
+#tip {
+  position: absolute;
+  bottom: 100px;
+  width: 100%;
+  text-align: center;
+  color: #aaa;
+  font-size: 12px;
+  pointer-events: none;
+}
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+
+<body>
+<div id="stage"></div>
+<div id="loading">正在加载专辑封面……</div>
+<div id="error"></div>
+
+<div id="tip">倾斜手机或拖动屏幕，体验 3D 视差</div>
+
+<div id="controls">
+  <button id="gyroButton">开启陀螺仪</button>
+  <button id="resetButton">重置视角</button>
+  <button id="fullscreenButton">全屏展示</button>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+const stage = document.getElementById("stage");
+const loading = document.getElementById("loading");
+const errorBox = document.getElementById("error");
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x101014);
+
+const camera = new THREE.PerspectiveCamera(
+  35,
+  window.innerWidth / window.innerHeight,
+  0.01,
+  1000
+);
+camera.position.set(0, 0, 5);
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  alpha: false
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+
+const light = new THREE.DirectionalLight(0xffffff, 2);
+light.position.set(2, 4, 5);
+scene.add(light);
+
+const albumGroup = new THREE.Group();
+scene.add(albumGroup);
+
+let modelReady = false;
+
+const loader = new GLTFLoader();
+
+loader.load(
+  "./models/album_scene.glb",
+  function (gltf) {
+    const model = gltf.scene;
+    albumGroup.add(model);
+
+    const box = new THREE.Box3().setFromObject(model);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+
+    model.position.sub(center);
+
+    const maxSize = Math.max(size.x, size.y, size.z);
+    const distance =
+      maxSize / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.5;
+
+    camera.position.set(0, 0, distance);
+    camera.near = Math.max(0.001, distance / 100);
+    camera.far = distance * 100;
+    camera.updateProjectionMatrix();
+
+    modelReady = true;
+    loading.style.display = "none";
+  },
+  undefined,
+  function (err) {
+    loading.style.display = "none";
+    errorBox.style.display = "block";
+    errorBox.textContent =
+      "模型加载失败。请检查 album_scene.glb 是否上传到 public/models 文件夹。";
+    console.error(err);
+  }
+);
+
+let targetX = 0;
+let targetY = 0;
+let currentX = 0;
+let currentY = 0;
+
+let dragging = false;
+let lastX = 0;
+let lastY = 0;
+
+stage.addEventListener("pointerdown", function (event) {
+  dragging = true;
+  lastX = event.clientX;
+  lastY = event.clientY;
+  stage.setPointerCapture(event.pointerId);
+});
+
+stage.addEventListener("pointermove", function (event) {
+  if (!dragging) return;
+
+  const dx = event.clientX - lastX;
+  const dy = event.clientY - lastY;
+
+  targetY += dx * 0.005;
+  targetX += dy * 0.005;
+
+  targetX = THREE.MathUtils.clamp(targetX, -0.45, 0.45);
+  targetY = THREE.MathUtils.clamp(targetY, -0.55, 0.55);
+
+  lastX = event.clientX;
+  lastY = event.clientY;
+});
+
+function stopDragging() {
+  dragging = false;
+}
+
+stage.addEventListener("pointerup", stopDragging);
+stage.addEventListener("pointercancel", stopDragging);
+
+let baseBeta = null;
+let baseGamma = null;
+let gyroEnabled = false;
+
+function handleOrientation(event) {
+  if (!gyroEnabled || event.beta === null || event.gamma === null) return;
+
+  if (baseBeta === null) {
+    baseBeta = event.beta;
+    baseGamma = event.gamma;
+    return;
+  }
+
+  const betaChange = event.beta - baseBeta;
+  const gammaChange = event.gamma - baseGamma;
+
+  targetX = THREE.MathUtils.clamp(betaChange * 0.008, -0.4, 0.4);
+  targetY = THREE.MathUtils.clamp(gammaChange * 0.008, -0.5, 0.5);
+}
+
+async function enableGyroscope() {
+  try {
+    if (
+      typeof DeviceOrientationEvent !== "undefined" &&
+      typeof DeviceOrientationEvent.requestPermission === "function"
+    ) {
+      const permission = await DeviceOrientationEvent.requestPermission();
+
+      if (permission !== "granted") {
+        alert("你没有允许陀螺仪权限。");
+        return;
+      }
+    }
+
+    if (typeof DeviceOrientationEvent === "undefined") {
+      alert("当前浏览器不支持陀螺仪。");
+      return;
+    }
+
+    baseBeta = null;
+    baseGamma = null;
+    gyroEnabled = true;
+
+    window.addEventListener("deviceorientation", handleOrientation);
+
+    document.getElementById("gyroButton").textContent = "陀螺仪已开启";
+  } catch (error) {
+    alert("无法开启陀螺仪，请检查浏览器权限。");
+    console.error(error);
+  }
+}
+
+document.getElementById("gyroButton").addEventListener("click", enableGyroscope);
+
+document.getElementById("resetButton").addEventListener("click", function () {
+  targetX = 0;
+  targetY = 0;
+  baseBeta = null;
+  baseGamma = null;
+});
+
+document.getElementById("fullscreenButton").addEventListener("click", async function () {
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+    } else {
+      await document.exitFullscreen();
+    }
+  } catch (error) {
+    alert("当前浏览器不支持全屏功能。");
+  }
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  currentX += (targetX - currentX) * 0.08;
+  currentY += (targetY - currentY) * 0.08;
+
+  if (modelReady) {
+    albumGroup.rotation.x = currentX;
+    albumGroup.rotation.y = currentY;
+  }
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+window.addEventListener("resize", function () {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
